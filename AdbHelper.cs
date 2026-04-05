@@ -5,6 +5,9 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace BackToStockDataEE71
 {
@@ -12,14 +15,52 @@ namespace BackToStockDataEE71
     {
         private static readonly AdbServer Server = new();
         private static bool _started;
+        // If we extract an embedded adb.exe it will be stored here so we can delete it on stop
+        private static string? _extractedAdbPath;
 
         public static void StartServer(string adbPath)
         {
             if (_started)
                 return;
 
-            Server.StartServer(adbPath, restartServerIfNewer: false);
-            _started = true;
+            // Prefer explicit paths. If a relative name is provided, try to find adb next to the app
+            string adbToUse = adbPath;
+            try
+            {
+                if (!Path.IsPathRooted(adbToUse))
+                {
+                    var local = Path.Combine(AppContext.BaseDirectory, adbToUse);
+                    if (File.Exists(local))
+                    {
+                        adbToUse = local;
+                    }
+                    else
+                    {
+                        // Try to extract embedded resource `adb.exe` if the binary was embedded into the assembly
+                        var extracted = ExtractEmbeddedAdb();
+                        if (!string.IsNullOrEmpty(extracted) && File.Exists(extracted))
+                        {
+                            adbToUse = extracted;
+                            _extractedAdbPath = extracted;
+                        }
+                    }
+                }
+
+                Server.StartServer(adbToUse, restartServerIfNewer: false);
+                _started = true;
+            }
+            catch
+            {
+                // If extraction created a file but server failed to start, try to cleanup the extracted file
+                try
+                {
+                    if (!string.IsNullOrEmpty(_extractedAdbPath) && File.Exists(_extractedAdbPath))
+                        File.Delete(_extractedAdbPath);
+                }
+                catch { }
+
+                throw;
+            }
         }
 
         public static void StopServer()
@@ -34,7 +75,45 @@ namespace BackToStockDataEE71
             finally
             {
                 _started = false;
+
+                // Remove any extracted temporary adb executable
+                try
+                {
+                    if (!string.IsNullOrEmpty(_extractedAdbPath) && File.Exists(_extractedAdbPath))
+                    {
+                        File.Delete(_extractedAdbPath);
+                        _extractedAdbPath = null;
+                    }
+                }
+                catch { }
             }
+        }
+
+        // Try to extract an embedded adb.exe resource from the assembly and return the path to the extracted file,
+        // or null if no embedded resource exists.
+        private static string? ExtractEmbeddedAdb()
+        {
+            var asm = Assembly.GetExecutingAssembly();
+            var resourceName = asm.GetManifestResourceNames()
+                .FirstOrDefault(n => n.EndsWith("adb.exe", StringComparison.OrdinalIgnoreCase));
+
+            if (resourceName == null)
+                return null;
+
+            var outPath = Path.Combine(Path.GetTempPath(), $"adb_{Guid.NewGuid():N}.exe");
+
+            using (var rs = asm.GetManifestResourceStream(resourceName))
+            {
+                if (rs == null)
+                    return null;
+
+                using (var fs = File.Create(outPath))
+                {
+                    rs.CopyTo(fs);
+                }
+            }
+
+            return outPath;
         }
 
         public static DeviceData GetReadyDevice()

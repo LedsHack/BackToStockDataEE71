@@ -6,10 +6,20 @@
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Disable generation and publishing of satellite resource assemblies to remove multi-language support entirely -->
+    <GenerateSatelliteAssemblies>false</GenerateSatelliteAssemblies>
+    <!-- Build single-file by default when publishing (no trimming) -->
+    <PublishSingleFile>true</PublishSingleFile>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="AdvancedSharpAdbClient" Version="3.6.16" />
+  </ItemGroup>
+
+  <!-- If you want adb.exe included inside the single-file, place adb.exe into the 'adb' folder in the project
+       and it will be embedded as a resource. AdbHelper.ExtractEmbeddedAdb() will extract it at runtime. -->
+  <ItemGroup>
+    <EmbeddedResource Include="adb\adb.exe" Condition="Exists('adb\\adb.exe')" />
   </ItemGroup>
 
 </Project>
